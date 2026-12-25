@@ -4,7 +4,9 @@
 
 This unofficial build of [FlashDim](https://github.com/cyb3rko/flashdim) keeps the Android package `com.cyb3rko.flashdim` and uses a separate signing key. **Uninstall the original before switching** (clears its data). Later builds from this repository can update this one.
 
-Open **Interval → Time**. Type any whole number from **1 to 10,000 ms** or tap the track to jump. Drag slowly anywhere on the track to fine-tune, swipe faster to cover more distance, or tap **− / +** for 1 ms steps. BPM stays at 10–200. Press **Flash** to start and **Stop** before adjusting again.
+Open **Interval → Time**. Tap a label or slide along the track to jump between **1 ms and 10 s**. Each section covers a tenfold increase, giving short intervals more room. Drag the handle slowly to fine-tune or quickly to cover more distance. **−1 / +1** changes the interval by exactly 1 ms.
+
+Press **Flash** and keep adjusting. The slider and buttons take effect immediately, even during a long wait. For exact input, type **1–10,000 ms** or **10–200 BPM** and press **Done** or **Apply** while flashing. The previous rate stays active until you confirm. Press **Stop** to end flashing or switch modes.
 
 **Flashing lights can trigger seizures.** Timing is a request, not a hardware guarantee. Pulses use up to half the interval, capped at 50 ms. If the camera cannot keep up, the app does not queue missed flashes.
 

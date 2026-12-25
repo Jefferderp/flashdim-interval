@@ -16,6 +16,8 @@
 
 package com.cyb3rko.flashdim.modals
 
+import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
 import android.widget.SeekBar
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
@@ -39,20 +41,34 @@ internal object IntervalDialog {
         var time = ui.numberInputText.text.toString()
         var bpm = "100"
 
-        fun setRunning(running: Boolean) = with(ui) {
-            stopButton.isEnabled = running
-            flashButton.isEnabled = !running
-            timeButton.isEnabled = !running
-            bpmButton.isEnabled = !running
-            numberInputLayout.isEnabled = !running
-            intervalSlider.isEnabled = !running
-            decrease.isEnabled = !running && intervalSlider.progress > intervalSlider.min
-            increase.isEnabled = !running && intervalSlider.progress < intervalSlider.max
-        }
-
         val handler = IntervalHandler(onBlink)
         var activeRun: Any? = null
+        var appliedPeriod = 0
         with(ui) {
+            fun refreshActions() {
+                val running = activeRun != null
+                val pending = running && mode.period(numberInputText.text.toString()) != appliedPeriod
+                dragHint.text = if (running) {
+                    context.getString(R.string.interval_live, appliedPeriod)
+                } else {
+                    context.getString(R.string.interval_drag_hint)
+                }
+                stopButton.isEnabled = running
+                flashButton.isEnabled = !running || pending
+                flashButton.setText(when {
+                    pending -> R.string.interval_apply
+                    running -> R.string.interval_running
+                    else -> R.string.dialog_interval_button1
+                })
+                timeButton.isEnabled = !running || mode == IntervalMode.TIME
+                bpmButton.isEnabled = !running || mode == IntervalMode.BPM
+            }
+
+            fun applyPeriod(value: Int) {
+                appliedPeriod = value
+                handler.update(value)
+            }
+
             fun showValue(value: String) {
                 numberInputText.setText(value)
                 numberInputText.setSelection(numberInputText.length())
@@ -65,10 +81,11 @@ internal object IntervalDialog {
                 mode = next
                 val isTime = mode == IntervalMode.TIME
                 timeControls.isVisible = isTime
+                decrease.isVisible = isTime
+                increase.isVisible = isTime
                 numberInputLayout.setHint(
-                    if (isTime) R.string.dialog_interval_input_hint1 else R.string.dialog_interval_input_hint2
+                    if (isTime) R.string.interval_short_hint else R.string.dialog_interval_input_hint2
                 )
-                numberInputLayout.suffixText = if (isTime) "ms" else null
                 showValue(if (isTime) time else bpm)
             }
 
@@ -79,8 +96,11 @@ internal object IntervalDialog {
                     bar.stateDescription = context.getString(R.string.interval_value, value)
                     decrease.isEnabled = value > bar.min
                     increase.isEnabled = value < bar.max
+                    if (activeRun != null && mode == IntervalMode.TIME) applyPeriod(value)
                     if (mode == IntervalMode.TIME && numberInputText.text.toString().toIntOrNull() != value) {
                         showValue(value.toString())
+                    } else if (activeRun != null) {
+                        refreshActions()
                     }
                 }
 
@@ -89,36 +109,62 @@ internal object IntervalDialog {
             })
             numberInputText.doAfterTextChanged { text ->
                 numberInputLayout.error = null
-                if (mode == IntervalMode.TIME) {
+                // Do not flash at the intermediate digits of a longer number.
+                if (activeRun != null) {
+                    refreshActions()
+                } else if (mode == IntervalMode.TIME) {
                     mode.period(text.toString())?.let { intervalSlider.progress = it }
                 }
             }
             intervalSlider.progress = time.toInt()
             decrease.setOnClickListener { intervalSlider.incrementProgressBy(-1) }
             increase.setOnClickListener { intervalSlider.incrementProgressBy(1) }
-            flashButton.setOnClickListener {
+            fun commit(start: Boolean): Boolean {
                 val period = mode.period(numberInputText.text.toString())
                 if (period == null) {
                     numberInputLayout.error = context.getString(R.string.dialog_interval_error)
-                    return@setOnClickListener
+                    return false
                 }
                 numberInputLayout.error = null
-                setRunning(true)
+                numberInputText.clearFocus()
+                root.windowInsetsController?.hide(WindowInsets.Type.ime())
+                if (activeRun != null) {
+                    if (mode == IntervalMode.TIME) intervalSlider.progress = period
+                    if (mode == IntervalMode.BPM) {
+                        applyPeriod(period)
+                        refreshActions()
+                    }
+                    return true
+                }
+                if (!start) return true
+                appliedPeriod = period
                 val run = Any()
                 activeRun = run
+                refreshActions()
                 handler.start(period) {
                     root.post {
                         if (activeRun !== run || !root.isAttachedToWindow) return@post
                         activeRun = null
-                        setRunning(false)
+                        if (mode == IntervalMode.TIME) showValue(appliedPeriod.toString())
+                        refreshActions()
                         numberInputLayout.error = context.getString(R.string.interval_unavailable)
                     }
                 }
+                return true
             }
+            numberInputText.setHorizontallyScrolling(false)
+            numberInputText.imeOptions = EditorInfo.IME_ACTION_DONE
+            numberInputText.setOnEditorActionListener { _, action, _ ->
+                if (action == EditorInfo.IME_ACTION_DONE) commit(start = false) else false
+            }
+            flashButton.setOnClickListener { commit(start = true) }
             stopButton.setOnClickListener {
                 activeRun = null
                 handler.stop()
-                setRunning(false)
+                if (mode == IntervalMode.TIME) {
+                    mode.period(numberInputText.text.toString())?.let { intervalSlider.progress = it }
+                }
+                refreshActions()
             }
             seizureWarning.text = context.getText(R.string.dialog_interval_seizure_warning)
         }
@@ -127,7 +173,6 @@ internal object IntervalDialog {
             context,
             MaterialR.style.ThemeOverlay_Material3_MaterialAlertDialog_Centered
         )
-            .setIcon(android.R.drawable.stat_notify_sync)
             .setTitle(R.string.dialog_interval_title)
             .setView(ui.root)
             .setOnDismissListener {

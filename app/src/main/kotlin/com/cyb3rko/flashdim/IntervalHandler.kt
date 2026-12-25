@@ -18,43 +18,64 @@ package com.cyb3rko.flashdim
 
 
 import java.util.concurrent.Executors
-import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
-// FlashDim Interval: serialize both edges off the UI thread, even on rapid restart.
+// All control calls come from the dialog. Never lock around camera I/O.
 internal class IntervalHandler(private val onBlink: (Boolean) -> Unit) : AutoCloseable {
     private val worker = Executors.newSingleThreadExecutor()
-    private var task: Future<*>? = null
+    private var current: Run? = null
+
+    private class Run(@Volatile var period: Int) {
+        private val changed = Object()
+
+        fun update(ms: Int) = synchronized(changed) {
+            period = ms
+            changed.notifyAll()
+        }
+
+        // Both deadlines are relative to the last leading edge. Continuous edits
+        // cannot reset the clock, queue extra pulses, or extend ON past 50 ms.
+        fun awaitEdge(start: Long, lit: Boolean) = synchronized(changed) {
+            while (period != 0) {
+                val duration = if (lit) onTimeNanos(period) else TimeUnit.MILLISECONDS.toNanos(period.toLong())
+                val remaining = duration - (System.nanoTime() - start)
+                if (remaining <= 0) break
+                TimeUnit.NANOSECONDS.timedWait(changed, remaining)
+            }
+        }
+    }
 
     fun start(periodMs: Int, onError: (Exception) -> Unit) {
         require(periodMs > 0)
         stop()
-        task = worker.submit {
-            val period = TimeUnit.MILLISECONDS.toNanos(periodMs.toLong())
-            val onTime = onTimeNanos(periodMs)
+        val run = Run(periodMs)
+        current = run
+        worker.execute {
             try {
-                while (!Thread.currentThread().isInterrupted) {
-                    // Start fresh if a slow camera missed the deadline. Never queue catch-up flashes.
+                while (run.period != 0) {
                     val start = System.nanoTime()
                     try {
                         onBlink(true)
-                        TimeUnit.NANOSECONDS.sleep(onTime - (System.nanoTime() - start))
+                        run.awaitEdge(start, lit = true)
                     } finally {
                         onBlink(false)
                     }
-                    TimeUnit.NANOSECONDS.sleep(period - (System.nanoTime() - start))
+                    run.awaitEdge(start, lit = false)
                 }
-            } catch (_: InterruptedException) {
-                // Stop, dismiss, or restart.
             } catch (error: Exception) {
                 onError(error)
             }
         }
     }
 
+    fun update(periodMs: Int) {
+        require(periodMs > 0)
+        current?.update(periodMs)
+    }
+
     fun stop() {
-        task?.cancel(true)
-        task = null
+        current?.update(0)
+        current = null
     }
 
     override fun close() {

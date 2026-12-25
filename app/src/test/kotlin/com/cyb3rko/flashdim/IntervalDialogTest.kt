@@ -63,10 +63,49 @@ class IntervalDialogTest {
         assertEquals("1", numberInputText.text.toString())
         flashButton.performClick()
         assertTrue(stopButton.isEnabled)
-        assertFalse(intervalSlider.isEnabled)
+        assertTrue(intervalSlider.isEnabled)
+        assertFalse(decrease.isEnabled)
+        assertTrue(increase.isEnabled)
+        assertTrue(numberInputText.isEnabled)
         stopButton.performClick()
         assertTrue(intervalSlider.isEnabled)
         assertTrue(flashButton.isEnabled)
+    }
+
+    @Test
+    fun liveSliderWakesLongWaitAndTypingOnlyAppliesOnDone() = with(ui) {
+        val edges = java.util.concurrent.LinkedBlockingQueue<Boolean>()
+        onBlink = { edges.add(it) }
+        fun next() = edges.poll(2, TimeUnit.SECONDS)
+        numberInputText.setText("10000")
+        flashButton.performClick()
+        assertEquals(true, next())
+        assertEquals(false, next())
+        intervalSlider.progress = 9999
+        assertTrue(increase.isEnabled)
+        increase.performClick()
+        assertFalse(increase.isEnabled)
+        decrease.performClick()
+        assertEquals("9999", numberInputText.text.toString())
+        numberInputText.setText("1")
+        assertNull(edges.poll(120, TimeUnit.MILLISECONDS))
+        numberInputText.setText("0")
+        numberInputText.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE)
+        assertTrue(stopButton.isEnabled)
+        assertTrue(numberInputLayout.error != null)
+        numberInputText.setText("500")
+        numberInputText.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE)
+        assertEquals(500, intervalSlider.progress)
+        assertEquals(true, next())
+        assertEquals(false, next())
+        intervalSlider.progress = 10000
+        edges.clear()
+        assertNull(edges.poll(150, TimeUnit.MILLISECONDS))
+        intervalSlider.progress = 400
+        assertEquals(true, next())
+        stopButton.performClick()
+        assertEquals(false, next())
+        assertNull(edges.poll(150, TimeUnit.MILLISECONDS))
     }
 
     @Test
@@ -95,7 +134,46 @@ class IntervalDialogTest {
     }
 
     @Test
+    fun bpmApplyChangesTheRunningPeriodWithoutRestarting() = with(ui) {
+        val pulses = CountDownLatch(2)
+        onBlink = { if (it) pulses.countDown() }
+        bpmButton.performClick()
+        assertEquals(View.GONE, decrease.visibility)
+        numberInputText.setText("10")
+        flashButton.performClick()
+        numberInputText.setText("200")
+        assertTrue(flashButton.isEnabled)
+        flashButton.performClick()
+        assertTrue(pulses.await(2, TimeUnit.SECONDS))
+        assertTrue(stopButton.isEnabled)
+        assertFalse(flashButton.isEnabled)
+    }
+
+    @Test
+    fun labeledTicksAndThumbTapsMatchTheDisplayedScale() = with(ui.intervalSlider) {
+        layout(0, 0, 240, 64)
+        fun tap(x: Float) {
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(0L, 10L, action, x, 24f, 0)
+                dispatchTouchEvent(event)
+                event.recycle()
+            }
+        }
+        for ((index, value) in listOf(1, 10, 100, 1000, 10000).withIndex()) {
+            tap(20f + 50f * index)
+            assertEquals(value, progress)
+        }
+        progress = 501
+        tap(155f)
+        assertEquals(501, progress)
+        progress = 9999
+        tap(219f)
+        assertEquals(9999, progress)
+    }
+
+    @Test
     fun slowDragIsRelativeAndQuickDragTravelsFurther() = with(ui) {
+        intervalSlider.layout(0, 0, 240, 64)
         fun drag(ms: Long): Int {
             numberInputText.setText("500")
             fun send(action: Int, time: Long, x: Float) {
@@ -103,9 +181,9 @@ class IntervalDialogTest {
                 intervalSlider.dispatchTouchEvent(event)
                 event.recycle()
             }
-            send(MotionEvent.ACTION_DOWN, 0, 60f)
-            send(MotionEvent.ACTION_MOVE, ms, 80f)
-            send(MotionEvent.ACTION_UP, ms + 10, 80f)
+            send(MotionEvent.ACTION_DOWN, 0, 155f)
+            send(MotionEvent.ACTION_MOVE, ms, 175f)
+            send(MotionEvent.ACTION_UP, ms + 10, 175f)
             return numberInputText.text.toString().toInt()
         }
         assertEquals(505, drag(400))

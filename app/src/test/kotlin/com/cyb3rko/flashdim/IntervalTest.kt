@@ -32,17 +32,17 @@ class IntervalTest {
 
     @Test
     fun slowDragsAccumulateSingleStepsAndFastDragsCoverTheRange() {
-        val drag = IntervalDrag(500)
+        val drag = IntervalDrag(500, 200f)
         repeat(4) { drag.move(1f, 20) }
         assertEquals(501, drag.value)
         assertEquals(500, drag.move(-4f, 80))
-        val medium = IntervalDrag(500).move(20f, 60)
-        val fast = IntervalDrag(500).move(20f, 20)
+        val medium = IntervalDrag(500, 200f).move(20f, 60)
+        val fast = IntervalDrag(500, 200f).move(20f, 20)
         check(505 < medium && medium < fast)
         assertEquals(10_000, drag.move(220f, 200))
         assertEquals(9999, drag.move(-4f, 100))
         assertEquals(1, drag.move(-220f, 200))
-        assertEquals(2, drag.move(4f, 80))
+        assertEquals(2, drag.move(16f, 240))
     }
 
     @Test
