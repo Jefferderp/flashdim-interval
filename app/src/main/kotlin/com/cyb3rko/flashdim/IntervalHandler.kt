@@ -22,14 +22,11 @@ import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
 // FlashDim Interval: serialize both edges off the UI thread, even on rapid restart.
-internal class IntervalHandler(
-    private val onBlink: (Boolean) -> Unit,
-    private val onError: (Exception) -> Unit
-) : AutoCloseable {
+internal class IntervalHandler(private val onBlink: (Boolean) -> Unit) : AutoCloseable {
     private val worker = Executors.newSingleThreadExecutor()
     private var task: Future<*>? = null
 
-    fun start(periodMs: Int) {
+    fun start(periodMs: Int, onError: (Exception) -> Unit) {
         require(periodMs > 0)
         stop()
         task = worker.submit {

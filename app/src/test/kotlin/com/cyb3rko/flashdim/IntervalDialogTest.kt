@@ -10,6 +10,7 @@ import com.cyb3rko.flashdim.modals.IntervalDialog
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -18,18 +19,22 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowDialog
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class, qualifiers = "mdpi")
 class IntervalDialogTest {
     private lateinit var ui: DialogIntervalBinding
+    private var onBlink: (Boolean) -> Unit = {}
 
     @Before
     fun open() {
         val controller = Robolectric.buildActivity(AppCompatActivity::class.java)
         controller.get().setTheme(R.style.AppTheme)
-        IntervalDialog.show(controller.setup().get()) {}
+        IntervalDialog.show(controller.setup().get()) { onBlink(it) }
         shadowOf(Looper.getMainLooper()).idle()
         ui = DialogIntervalBinding.bind(ShadowDialog.getLatestDialog().findViewById(R.id.interval_root))
     }
@@ -62,6 +67,31 @@ class IntervalDialogTest {
         stopButton.performClick()
         assertTrue(intervalSlider.isEnabled)
         assertTrue(flashButton.isEnabled)
+    }
+
+    @Test
+    @LooperMode(LooperMode.Mode.PAUSED)
+    fun delayedCameraErrorCannotDisableStopAfterRestart() = with(ui) {
+        val firstOff = CountDownLatch(1)
+        val restarted = CountDownLatch(1)
+        onBlink = { on ->
+            if (!on) firstOff.countDown()
+            else if (firstOff.count != 0L) error("Camera unavailable")
+            else restarted.countDown()
+        }
+
+        flashButton.performClick()
+        assertTrue(firstOff.await(2, TimeUnit.SECONDS))
+        stopButton.performClick()
+        flashButton.performClick()
+        // The single worker must have posted the first error before starting again.
+        assertTrue(restarted.await(2, TimeUnit.SECONDS))
+        assertTrue(stopButton.isEnabled)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue("Stale error disabled Stop", stopButton.isEnabled)
+        assertFalse(flashButton.isEnabled)
+        assertNull(numberInputLayout.error)
     }
 
     @Test

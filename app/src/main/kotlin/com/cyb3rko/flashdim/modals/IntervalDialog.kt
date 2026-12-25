@@ -50,14 +50,8 @@ internal object IntervalDialog {
             increase.isEnabled = !running && intervalSlider.progress < intervalSlider.max
         }
 
-        val handler = IntervalHandler(onBlink) {
-            ui.root.post {
-                if (ui.root.isAttachedToWindow) {
-                    setRunning(false)
-                    ui.numberInputLayout.error = context.getString(R.string.interval_unavailable)
-                }
-            }
-        }
+        val handler = IntervalHandler(onBlink)
+        var activeRun: Any? = null
         with(ui) {
             fun showValue(value: String) {
                 numberInputText.setText(value)
@@ -110,9 +104,19 @@ internal object IntervalDialog {
                 }
                 numberInputLayout.error = null
                 setRunning(true)
-                handler.start(period)
+                val run = Any()
+                activeRun = run
+                handler.start(period) {
+                    root.post {
+                        if (activeRun !== run || !root.isAttachedToWindow) return@post
+                        activeRun = null
+                        setRunning(false)
+                        numberInputLayout.error = context.getString(R.string.interval_unavailable)
+                    }
+                }
             }
             stopButton.setOnClickListener {
+                activeRun = null
                 handler.stop()
                 setRunning(false)
             }
@@ -127,6 +131,7 @@ internal object IntervalDialog {
             .setTitle(R.string.dialog_interval_title)
             .setView(ui.root)
             .setOnDismissListener {
+                activeRun = null
                 handler.close()
                 if (dialog === it) dialog = null
             }

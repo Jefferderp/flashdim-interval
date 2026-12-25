@@ -15,13 +15,13 @@ class IntervalTest {
     @Test
     fun stopAndRestartDoNotLeaveAnOldTimerOrALitTorch() {
         val states = java.util.concurrent.LinkedBlockingQueue<Boolean>()
-        val handler = IntervalHandler({ states.add(it) }, { throw it })
+        val handler = IntervalHandler { states.add(it) }
         fun next() = states.poll(2, java.util.concurrent.TimeUnit.SECONDS)
         try {
-            handler.start(10_000)
+            handler.start(10_000) { throw it }
             assertEquals(true, next())
             handler.stop()
-            handler.start(1)
+            handler.start(1) { throw it }
             assertEquals(false, next())
             assertEquals(true, next())
             assertEquals(false, next())
