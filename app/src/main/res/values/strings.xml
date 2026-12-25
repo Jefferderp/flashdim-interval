@@ -23,7 +23,7 @@
     </string-array>
     <string name="interval_faster">Faster</string>
     <string name="interval_slower">Slower</string>
-    <string name="interval_drag_hint">Tap a mark to jump. Drag the handle slowly to fine-tune.</string>
+    <string name="interval_drag_hint">Tap a label to jump. Each mark is 10× the previous interval.</string>
     <string name="interval_live">Flashing · %1$d ms</string>
     <string name="interval_running">Flashing</string>
     <string name="interval_short_hint">Interval (ms)</string>

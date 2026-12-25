@@ -171,22 +171,85 @@ class IntervalDialogTest {
         assertEquals(9999, progress)
     }
 
+    private fun touch(action: Int, time: Long, x: Float, y: Float = 20f) {
+        val event = MotionEvent.obtain(0L, time, action, x, y, 0)
+        ui.intervalSlider.dispatchTouchEvent(event)
+        event.recycle()
+    }
+
     @Test
-    fun slowDragIsRelativeAndQuickDragTravelsFurther() = with(ui) {
+    fun dragUsesAbsolutePositionAtAnySpeedWhileFlashing() = with(ui) {
         intervalSlider.layout(0, 0, 240, 64)
-        fun drag(ms: Long): Int {
-            numberInputText.setText("500")
-            fun send(action: Int, time: Long, x: Float) {
-                val event = MotionEvent.obtain(0L, time, action, x, 20f, 0)
-                intervalSlider.dispatchTouchEvent(event)
-                event.recycle()
-            }
-            send(MotionEvent.ACTION_DOWN, 0, 155f)
-            send(MotionEvent.ACTION_MOVE, ms, 175f)
-            send(MotionEvent.ACTION_UP, ms + 10, 175f)
-            return numberInputText.text.toString().toInt()
+        flashButton.performClick()
+        for (duration in listOf(400L, 20L)) {
+            intervalSlider.progress = 500
+            touch(MotionEvent.ACTION_DOWN, 0, 155f)
+            touch(MotionEvent.ACTION_MOVE, duration, 175f)
+            assertEquals("1259", numberInputText.text.toString())
+            assertEquals(root.context.getString(R.string.interval_live, 1259), dragHint.text.toString())
+            touch(MotionEvent.ACTION_MOVE, duration + 10, 120f)
+            assertEquals(100, intervalSlider.progress)
+            touch(MotionEvent.ACTION_UP, duration + 20, 175f)
+            assertEquals(1259, intervalSlider.progress)
+            assertTrue(stopButton.isEnabled)
         }
-        assertEquals(505, drag(400))
-        assertTrue(drag(20) > 600)
+        stopButton.performClick()
+        assertFalse(stopButton.isEnabled)
+    }
+
+    @Test
+    fun handleMovesEvenWhenTheRoundedMillisecondDoesNotChange() = with(ui.intervalSlider) {
+        layout(0, 0, 240, 64)
+        val canvas = object : android.graphics.Canvas() {
+            var handleX = Float.NaN
+            override fun drawCircle(cx: Float, cy: Float, radius: Float, paint: android.graphics.Paint) {
+                if (radius == 13f) handleX = cx
+            }
+        }
+        progress = 1
+        touch(MotionEvent.ACTION_DOWN, 0, 20f)
+        touch(MotionEvent.ACTION_MOVE, 15, 25f)
+        assertEquals(1, progress)
+        draw(canvas)
+        assertEquals(25f, canvas.handleX, 0.01f)
+        touch(MotionEvent.ACTION_UP, 30, 28f)
+        draw(canvas)
+        assertEquals(28f, canvas.handleX, 0.01f)
+        ui.increase.performClick()
+        draw(canvas)
+        assertEquals(35.05f, canvas.handleX, 0.01f)
+        ui.decrease.performClick()
+        draw(canvas)
+        assertEquals(20f, canvas.handleX, 0.01f)
+    }
+
+    @Test
+    fun tapsOnLabelsTolerateJitterButDragsOnTheRailDoNotSnap() = with(ui.intervalSlider) {
+        layout(0, 0, 240, 64)
+        touch(MotionEvent.ACTION_DOWN, 0, 171f, 55f)
+        touch(MotionEvent.ACTION_MOVE, 8, 173f, 55f)
+        touch(MotionEvent.ACTION_UP, 16, 175f, 55f)
+        assertEquals(1000, progress)
+        touch(MotionEvent.ACTION_DOWN, 30, 45f)
+        touch(MotionEvent.ACTION_MOVE, 40, 175f)
+        assertEquals(1259, progress)
+        touch(MotionEvent.ACTION_CANCEL, 50, 120f)
+        assertFalse(isPressed)
+        assertEquals(1259, progress)
+    }
+
+    @Test
+    fun offCenterGrabTracksSmallMovesAndClampsAtBothEnds() = with(ui.intervalSlider) {
+        layout(0, 0, 240, 64)
+        progress = 100
+        touch(MotionEvent.ACTION_DOWN, 0, 125f)
+        touch(MotionEvent.ACTION_MOVE, 10, 121f)
+        assertEquals(105, progress)
+        touch(MotionEvent.ACTION_MOVE, 20, 260f)
+        assertEquals(10000, progress)
+        touch(MotionEvent.ACTION_MOVE, 30, -10f)
+        assertEquals(1, progress)
+        touch(MotionEvent.ACTION_UP, 40, 170f)
+        assertEquals(1000, progress)
     }
 }

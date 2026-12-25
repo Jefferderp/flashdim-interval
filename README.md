@@ -4,7 +4,7 @@
 
 This unofficial build of [FlashDim](https://github.com/cyb3rko/flashdim) keeps the Android package `com.cyb3rko.flashdim` and uses a separate signing key. **Uninstall the original before switching** (clears its data). Later builds from this repository can update this one.
 
-Open **Interval → Time**. Tap a label or slide along the track to jump between **1 ms and 10 s**. Each section covers a tenfold increase, giving short intervals more room. Drag the handle slowly to fine-tune or quickly to cover more distance. **−1 / +1** changes the interval by exactly 1 ms.
+Open **Interval → Time**. Drag anywhere on the track. The handle follows your finger regardless of speed. Each quarter of the track multiplies the interval by ten: **1 ms → 10 ms → 100 ms → 1 s → 10 s**. Tap a label to jump to its value, or use **−1 / +1** for exact 1 ms steps.
 
 Press **Flash** and keep adjusting. The slider and buttons take effect immediately, even during a long wait. For exact input, type **1–10,000 ms** or **10–200 BPM** and press **Done** or **Apply** while flashing. The previous rate stays active until you confirm. Press **Stop** to end flashing or switch modes.
 

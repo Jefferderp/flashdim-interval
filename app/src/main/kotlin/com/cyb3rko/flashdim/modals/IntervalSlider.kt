@@ -8,8 +8,8 @@ import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import androidx.appcompat.widget.AppCompatSeekBar
-import com.cyb3rko.flashdim.IntervalDrag
 import com.cyb3rko.flashdim.IntervalMode
+import com.cyb3rko.flashdim.IntervalScale
 import com.cyb3rko.flashdim.R
 import com.google.android.material.R as MaterialR
 import com.google.android.material.color.MaterialColors
@@ -29,12 +29,22 @@ internal class IntervalSlider(context: Context, attrs: AttributeSet) : AppCompat
     private val labels = resources.getStringArray(R.array.interval_scale)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val labelSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics)
-    private val slop = ViewConfiguration.get(context).scaledTouchSlop
-    private var lastX = 0f
-    private var lastTime = 0L
-    private var drag: IntervalDrag? = null
-    private var grabbed = false
+    private val labelSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
     private var tracking = false
+    // Several pixels can represent the same whole millisecond. Keep the precise
+    // position until another control selects a different interval.
+    private var handleMs = 0
+    private var handleFraction = 0f
+
+    private fun currentFraction(): Float {
+        if (handleMs != progress) {
+            handleMs = progress
+            handleFraction = IntervalScale.fraction(handleMs)
+        }
+        return handleFraction
+    }
 
     init {
         max = IntervalMode.TIME.range.last
@@ -45,11 +55,10 @@ internal class IntervalSlider(context: Context, attrs: AttributeSet) : AppCompat
     }
 
     private fun xAt(fraction: Float) = inset + track * (if (rtl) 1f - fraction else fraction)
-    private val handle get() = xAt(IntervalDrag.fraction(progress.toDouble()).toFloat())
 
     override fun onDraw(canvas: Canvas) {
         val y = 23 * dp
-        val fraction = IntervalDrag.fraction(progress.toDouble()).toFloat()
+        val fraction = currentFraction()
         val x = xAt(fraction)
         paint.strokeCap = Paint.Cap.ROUND
         paint.strokeWidth = 8 * dp
@@ -80,41 +89,39 @@ internal class IntervalSlider(context: Context, attrs: AttributeSet) : AppCompat
         }
     }
 
-    private fun seek(x: Float, snapRadius: Float) {
-        val fraction = ((x - inset) / track).coerceIn(0f, 1f)
-        val nearest = (fraction * 4).roundToInt() / 4f
-        val target = if (abs(fraction - nearest) * track < snapRadius) nearest else fraction
-        progress = IntervalDrag.millis(if (rtl) 1.0 - target else target.toDouble()).roundToInt()
+    private fun seek(x: Float, labelTap: Boolean = false) {
+        val physical = ((x - inset) / track).coerceIn(0f, 1f)
+        val fraction = if (rtl) 1f - physical else physical
+        val target = if (labelTap) (fraction * 4).roundToInt() / 4f else fraction
+        handleFraction = target
+        handleMs = IntervalScale.millis(target)
+        progress = handleMs
+        invalidate()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!isEnabled) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                lastX = event.x
-                lastTime = event.eventTime
-                grabbed = abs(lastX - handle) <= 16 * dp && event.y < 43 * dp
+                downX = event.x
+                downY = event.y
                 isPressed = true
             }
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
                 if (!isPressed) return true
-                val dx = event.x - lastX
-                if (!tracking && abs(dx) > slop) {
+                val dx = abs(event.x - downX)
+                val labelTap = downY >= 43 * dp
+                if (!tracking && dx > abs(event.y - downY) && (!labelTap || dx > labelSlop)) {
                     parent.requestDisallowInterceptTouchEvent(true)
                     tracking = true
-                    if (grabbed) drag = IntervalDrag(progress, track / dp)
                 }
                 if (tracking) {
-                    val gesture = drag
-                    if (gesture == null) {
-                        seek(event.x, 0f)
-                    } else {
-                        progress = gesture.move((if (rtl) -dx else dx) / dp, event.eventTime - lastTime)
-                    }
-                    lastX = event.x
-                    lastTime = event.eventTime
+                    seek(event.x)
                 } else if (event.actionMasked == MotionEvent.ACTION_UP) {
-                    if (!grabbed) seek(event.x, if (event.y >= 43 * dp) 20 * dp else 8 * dp)
+                    // A stationary tap on the handle must not disturb an exact typed value.
+                    if (labelTap || abs(downX - xAt(currentFraction())) > 16 * dp) {
+                        seek(event.x, labelTap)
+                    }
                     performClick()
                 }
                 if (event.actionMasked == MotionEvent.ACTION_UP) finishGesture()
@@ -127,7 +134,6 @@ internal class IntervalSlider(context: Context, attrs: AttributeSet) : AppCompat
     private fun finishGesture() {
         isPressed = false
         tracking = false
-        drag = null
         parent.requestDisallowInterceptTouchEvent(false)
     }
 }
