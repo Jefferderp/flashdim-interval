@@ -16,50 +16,56 @@
 
 package com.cyb3rko.flashdim
 
-import android.os.Handler
-import android.os.Looper
-import java.util.Timer
-import java.util.TimerTask
 
-internal class IntervalHandler(private val onBlink: (on: Boolean) -> Unit) {
-    var running = true
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 
-    internal fun blinkInterval(interval: String) {
-        blink(interval.toLong())
-    }
+// FlashDim Interval: serialize both edges off the UI thread, even on rapid restart.
+internal class IntervalHandler(
+    private val onBlink: (Boolean) -> Unit,
+    private val onError: (Exception) -> Unit
+) : AutoCloseable {
+    private val worker = Executors.newSingleThreadExecutor()
+    private var task: Future<*>? = null
 
-    internal fun blinkBpm(bpm: String) {
-        val time = 60_000 / bpm.toLong()
-        blink(time)
-    }
-
-    private fun blink(time: Long) {
-        running = true
-        val timer = Timer(true)
-        val handler = Handler(Looper.getMainLooper())
-        timer.scheduleAtFixedRate(
-            object : TimerTask() {
-                override fun run() {
-                    if (!running) {
-                        timer.cancel()
-                        return
-                    }
-                    onBlink(true)
-                    handler.postDelayed({
+    fun start(periodMs: Int) {
+        require(periodMs > 0)
+        stop()
+        task = worker.submit {
+            val period = TimeUnit.MILLISECONDS.toNanos(periodMs.toLong())
+            val onTime = onTimeNanos(periodMs)
+            try {
+                while (!Thread.currentThread().isInterrupted) {
+                    // Start fresh if a slow camera missed the deadline. Never queue catch-up flashes.
+                    val start = System.nanoTime()
+                    try {
+                        onBlink(true)
+                        TimeUnit.NANOSECONDS.sleep(onTime - (System.nanoTime() - start))
+                    } finally {
                         onBlink(false)
-                    }, FLASH_DURATION)
+                    }
+                    TimeUnit.NANOSECONDS.sleep(period - (System.nanoTime() - start))
                 }
-            },
-            0,
-            time
-        )
+            } catch (_: InterruptedException) {
+                // Stop, dismiss, or restart.
+            } catch (error: Exception) {
+                onError(error)
+            }
+        }
     }
 
     fun stop() {
-        running = false
+        task?.cancel(true)
+        task = null
+    }
+
+    override fun close() {
+        stop()
+        worker.shutdown()
     }
 
     companion object {
-        private const val FLASH_DURATION = 50L
+        fun onTimeNanos(periodMs: Int) = minOf(50_000_000L, periodMs * 500_000L)
     }
 }

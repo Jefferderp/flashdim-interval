@@ -1,3 +1,23 @@
+# FlashDim Interval
+
+[Download the signed APK](https://github.com/Jefferderp/flashdim-interval/releases/latest/download/FlashDim-Interval.apk) · [Releases & checksums](https://github.com/Jefferderp/flashdim-interval/releases) · [Build history](https://github.com/Jefferderp/flashdim-interval/actions/workflows/interval.yml)
+
+This unofficial build of [FlashDim](https://github.com/cyb3rko/flashdim) keeps the Android package `com.cyb3rko.flashdim` and uses a separate signing key. **Uninstall the original before switching** (clears its data). Later builds from this repository can update this one.
+
+Open **Interval → Time**. Type any whole number from **1 to 10,000 ms** or tap the track to jump. Drag slowly anywhere on the track to fine-tune, swipe faster to cover more distance, or tap **− / +** for 1 ms steps. BPM stays at 10–200. Press **Flash** to start and **Stop** before adjusting again.
+
+**Flashing lights can trigger seizures.** Timing is a request, not a hardware guarantee. Pulses use up to half the interval, capped at 50 ms. If the camera cannot keep up, the app does not queue missed flashes.
+
+## Releases
+
+[GitHub Actions](.github/workflows/interval.yml) checks the latest stable upstream release daily at 07:23 UTC and on manual dispatch. It merges the release tag, keeps this repository’s automation, tests and builds without signing secrets, then reproduces the merge on a separate runner before signing and publishing. Conflicts outside the automation or failed checks stop publication. Review failures in Actions, resolve conflicts on `main`, then use **Run workflow**. GitHub can pause schedules after 60 days of repository inactivity.
+
+Signing certificate SHA-256: `4dede6eacd8a0651f4f6e2e9da2cba8efc06fc69f400fd47cd2ece1fcd111f69`.
+
+---
+
+The original project documentation follows. Its store links install the upstream app, **not this build**.
+
 <h1 align="center">FlashDim - Dim your flashlight 🔦</h1>
 
 <p align="center">

@@ -16,59 +16,108 @@
 
 package com.cyb3rko.flashdim.modals
 
-import android.content.Context
+import android.widget.SeekBar
 import androidx.appcompat.app.AlertDialog
+import androidx.core.view.isVisible
+import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.FragmentActivity
 import com.cyb3rko.flashdim.IntervalHandler
+import com.cyb3rko.flashdim.IntervalMode
 import com.cyb3rko.flashdim.R
 import com.cyb3rko.flashdim.databinding.DialogIntervalBinding
-import com.cyb3rko.flashdim.utils.disable
-import com.cyb3rko.flashdim.utils.enable
 import com.google.android.material.R as MaterialR
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
+// FlashDim Interval: each dialog owns its state and flasher.
 internal object IntervalDialog {
-    private var nakedBinding: DialogIntervalBinding? = null
-
-    // This property is only valid between onCreateView and onDestroyView.
-    private val binding get() = nakedBinding!!
     private var dialog: AlertDialog? = null
-    private var intervalHandler: IntervalHandler? = null
-    private var mode = 0
-    private var time = "500"
-    private var bpm = "100"
 
-    fun show(context: Context, onBlink: (on: Boolean) -> Unit) {
-        intervalHandler = IntervalHandler(onBlink)
-        nakedBinding = DialogIntervalBinding.inflate((context as FragmentActivity).layoutInflater)
-        binding.timeButton.setOnClickListener {
-            switchToTime()
+    fun show(context: FragmentActivity, onBlink: (Boolean) -> Unit) {
+        stop()
+        val ui = DialogIntervalBinding.inflate(context.layoutInflater)
+        var mode = IntervalMode.TIME
+        var time = ui.numberInputText.text.toString()
+        var bpm = "100"
+
+        fun setRunning(running: Boolean) = with(ui) {
+            stopButton.isEnabled = running
+            flashButton.isEnabled = !running
+            timeButton.isEnabled = !running
+            bpmButton.isEnabled = !running
+            numberInputLayout.isEnabled = !running
+            intervalSlider.isEnabled = !running
+            decrease.isEnabled = !running && intervalSlider.progress > intervalSlider.min
+            increase.isEnabled = !running && intervalSlider.progress < intervalSlider.max
         }
-        binding.bpmButton.setOnClickListener {
-            switchToBpm()
-        }
-        binding.flashButton.setOnClickListener {
-            val input = binding.numberInputText.text.toString()
-            if (!validateInput(input)) {
-                binding.numberInputLayout.error = context.getString(R.string.dialog_interval_error)
-                return@setOnClickListener
-            }
-            binding.numberInputLayout.error = null
 
-            it.disable()
-            binding.stopButton.enable()
-
-            when (mode) {
-                0 -> intervalHandler?.blinkInterval(input)
-                1 -> intervalHandler?.blinkBpm(input)
+        val handler = IntervalHandler(onBlink) {
+            ui.root.post {
+                if (ui.root.isAttachedToWindow) {
+                    setRunning(false)
+                    ui.numberInputLayout.error = context.getString(R.string.interval_unavailable)
+                }
             }
         }
-        binding.stopButton.setOnClickListener {
-            intervalHandler?.stop()
-            it.disable()
-            binding.flashButton.enable()
+        with(ui) {
+            fun showValue(value: String) {
+                numberInputText.setText(value)
+                numberInputText.setSelection(numberInputText.length())
+            }
+
+            fun switchTo(next: IntervalMode) {
+                if (next == mode) return
+                val input = numberInputText.text.toString()
+                if (mode == IntervalMode.TIME) time = input else bpm = input
+                mode = next
+                val isTime = mode == IntervalMode.TIME
+                timeControls.isVisible = isTime
+                numberInputLayout.setHint(
+                    if (isTime) R.string.dialog_interval_input_hint1 else R.string.dialog_interval_input_hint2
+                )
+                numberInputLayout.suffixText = if (isTime) "ms" else null
+                showValue(if (isTime) time else bpm)
+            }
+
+            timeButton.setOnClickListener { switchTo(IntervalMode.TIME) }
+            bpmButton.setOnClickListener { switchTo(IntervalMode.BPM) }
+            intervalSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                    bar.stateDescription = context.getString(R.string.interval_value, value)
+                    decrease.isEnabled = value > bar.min
+                    increase.isEnabled = value < bar.max
+                    if (mode == IntervalMode.TIME && numberInputText.text.toString().toIntOrNull() != value) {
+                        showValue(value.toString())
+                    }
+                }
+
+                override fun onStartTrackingTouch(bar: SeekBar) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar) = Unit
+            })
+            numberInputText.doAfterTextChanged { text ->
+                numberInputLayout.error = null
+                if (mode == IntervalMode.TIME) {
+                    mode.period(text.toString())?.let { intervalSlider.progress = it }
+                }
+            }
+            intervalSlider.progress = time.toInt()
+            decrease.setOnClickListener { intervalSlider.incrementProgressBy(-1) }
+            increase.setOnClickListener { intervalSlider.incrementProgressBy(1) }
+            flashButton.setOnClickListener {
+                val period = mode.period(numberInputText.text.toString())
+                if (period == null) {
+                    numberInputLayout.error = context.getString(R.string.dialog_interval_error)
+                    return@setOnClickListener
+                }
+                numberInputLayout.error = null
+                setRunning(true)
+                handler.start(period)
+            }
+            stopButton.setOnClickListener {
+                handler.stop()
+                setRunning(false)
+            }
+            seizureWarning.text = context.getText(R.string.dialog_interval_seizure_warning)
         }
-        binding.seizureWarning.text = context.getText(R.string.dialog_interval_seizure_warning)
 
         dialog = MaterialAlertDialogBuilder(
             context,
@@ -76,48 +125,16 @@ internal object IntervalDialog {
         )
             .setIcon(android.R.drawable.stat_notify_sync)
             .setTitle(R.string.dialog_interval_title)
-            .setView(binding.root)
-            .setOnCancelListener {
-                intervalHandler?.stop()
-                intervalHandler = null
-                nakedBinding = null
+            .setView(ui.root)
+            .setOnDismissListener {
+                handler.close()
+                if (dialog === it) dialog = null
             }
-            .create()
-        dialog?.show()
+            .show()
     }
 
     fun stop() {
         dialog?.dismiss()
         dialog = null
     }
-
-    private fun switchToTime() {
-        bpm = binding.numberInputText.text.toString()
-        mode = 0
-        binding.numberInputLayout.setHint(R.string.dialog_interval_input_hint1)
-        binding.numberInputLayout.suffixText = "ms"
-        binding.numberInputLayout.counterMaxLength = 5
-        binding.numberInputText.setText(time)
-    }
-
-    private fun switchToBpm() {
-        time = binding.numberInputText.text.toString()
-        mode = 1
-        binding.numberInputLayout.setHint(R.string.dialog_interval_input_hint2)
-        binding.numberInputLayout.suffixText = null
-        binding.numberInputLayout.counterMaxLength = 3
-        binding.numberInputText.setText(bpm)
-    }
-
-    private fun validateInput(input: String): Boolean = if (input.isEmpty()) {
-        false
-    } else if (mode == 0) {
-        validateTime(input)
-    } else {
-        validateBpm(input)
-    }
-
-    private fun validateTime(time: String) = time.toInt() in 200..10000
-
-    private fun validateBpm(bpm: String) = bpm.toInt() in 10..200
 }

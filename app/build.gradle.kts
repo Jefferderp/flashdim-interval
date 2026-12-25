@@ -21,7 +21,7 @@ android {
         versionName = "2.5.3"
         resValue("string", "app_name", "FlashDim Dev")
         buildConfigField("String", "GIT_VERSION", "\"${getGitVersion()}\"")
-        signingConfig = signingConfigs.getByName("debug")
+        // Modified for FlashDim Interval: sign release APKs only on the publishing runner.
     }
     buildTypes {
         debug {
@@ -47,6 +47,9 @@ android {
                 "proguard-rules-libre.pro"
             )
         }
+    }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
@@ -85,6 +88,8 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.constraintlayout)
     implementation(libs.androidx.core.ktx)

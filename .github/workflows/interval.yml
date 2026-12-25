@@ -1,0 +1,90 @@
+name: FlashDim Interval release
+
+on:
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: interval-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'Jefferderp/flashdim-interval' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      candidate: ${{ steps.prepare.outputs.candidate }}
+      upstream: ${{ steps.prepare.outputs.upstream }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: prepare
+        name: Check latest stable release and prepare merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/interval/release.py prepare
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        if: steps.prepare.outputs.candidate != ''
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Test and build unsigned release
+        if: steps.prepare.outputs.candidate != ''
+        run: |
+          rm -f gradle/gradle-daemon-jvm.properties
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: steps.prepare.outputs.candidate != ''
+        with:
+          name: unsigned-${{ steps.prepare.outputs.candidate }}
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  publish:
+    needs: build
+    if: needs.build.outputs.candidate != '' && github.repository == 'Jefferderp/flashdim-interval' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reproduce tested commit without running Gradle
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ needs.build.outputs.candidate }}
+          EXPECTED_UPSTREAM: ${{ needs.build.outputs.upstream }}
+        run: python3 -I .github/interval/release.py reproduce
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: unsigned-${{ steps.check.outputs.candidate }}
+          path: ${{ runner.temp }}/unsigned
+      - name: Sign and verify APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          CERT_SHA256: ${{ vars.CERT_SHA256 }}
+          VERSION_NAME: ${{ steps.check.outputs.version }}
+          VERSION_CODE: ${{ steps.check.outputs.code }}
+        run: bash .github/interval/sign.sh
+      - name: Push tested merge and publish verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ steps.check.outputs.candidate }}
+          EXPECTED_UPSTREAM: ${{ steps.check.outputs.upstream }}
+          RELEASE_TAG: ${{ steps.check.outputs.tag }}
+        run: python3 -I .github/interval/release.py publish
