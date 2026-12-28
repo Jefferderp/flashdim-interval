@@ -2,8 +2,13 @@ name: FlashDim Interval release
 
 on:
   schedule:
-    - cron: '23 7 * * *'
+    - cron: '23 6 * * *'
   workflow_dispatch:
+    inputs:
+      audit_only:
+        description: Check and record a due audit only (never build, merge to main or publish)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,12 +18,13 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'Jefferderp/flashdim-interval' && github.ref == 'refs/heads/main'
+    if: github.repository == 'Jefferderp/flashdim-interval' && github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     outputs:
       candidate: ${{ steps.prepare.outputs.candidate }}
       upstream: ${{ steps.prepare.outputs.upstream }}
+      audit: ${{ steps.prepare.outputs.audit }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -26,9 +32,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: prepare
-        name: Check latest stable release and prepare merge
+        name: Check upstream, prepare release or audit published APK if due
         env:
           GH_TOKEN: ${{ github.token }}
+          CERT_SHA256: ${{ vars.CERT_SHA256 }}
+          AUDIT_ONLY: ${{ inputs.audit_only || 'false' }}
         run: python3 -I .github/interval/release.py prepare
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         if: steps.prepare.outputs.candidate != ''
@@ -49,9 +57,35 @@ jobs:
           retention-days: 1
           overwrite: true
 
+  record-audit:
+    needs: build
+    if: >-
+      needs.build.result == 'success' && needs.build.outputs.audit != '' && needs.build.outputs.candidate == '' &&
+      github.repository == 'Jefferderp/flashdim-interval' && github.ref == 'refs/heads/main' &&
+      github.event.repository.default_branch == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recheck main, release and due date before recording verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_AUDIT: ${{ needs.build.outputs.audit }}
+          CERT_SHA256: ${{ vars.CERT_SHA256 }}
+        run: python3 -I .github/interval/release.py record
+
   publish:
     needs: build
-    if: needs.build.outputs.candidate != '' && github.repository == 'Jefferderp/flashdim-interval' && github.ref == 'refs/heads/main'
+    if: >-
+      needs.build.result == 'success' && !inputs.audit_only && needs.build.outputs.candidate != '' &&
+      github.repository == 'Jefferderp/flashdim-interval' && github.ref == 'refs/heads/main' &&
+      github.event.repository.default_branch == 'main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

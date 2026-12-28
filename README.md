@@ -12,7 +12,9 @@ Press **Flash** and keep adjusting. The slider and buttons take effect immediate
 
 ## Releases
 
-[GitHub Actions](.github/workflows/interval.yml) checks the latest stable upstream release daily at 07:23 UTC and on manual dispatch. It merges the release tag, keeps this repository’s automation, tests and builds without signing secrets, then reproduces the merge on a separate runner before signing and publishing. Conflicts outside the automation or failed checks stop publication. Review failures in Actions, resolve conflicts on `main`, then use **Run workflow**. GitHub can pause schedules after 60 days of repository inactivity.
+[GitHub Actions](.github/workflows/interval.yml) checks the latest stable upstream release daily at 06:23 UTC and on manual dispatch. It merges the release tag, keeps this repository’s automation, tests and builds without signing secrets, then reproduces the merge on a separate runner before signing and publishing. Conflicts outside the automation or failed checks stop publication. Review failures in Actions, resolve conflicts on `main`, then use **Run workflow**.
+
+On the first idle check and every 30 UTC calendar days since the last [successful audit commit](.github/release-audit.md), Actions downloads the published APK and verifies its checksum, signature, package and version. Failed checks leave the clock unchanged for the next daily run. Use **Run workflow → audit_only** to check without building or publishing. Pending releases defer the audit. Reports, workflow maintenance and README edits alone do not trigger APK releases. Audit commits help prevent GitHub’s 60-day inactivity timeout but cannot restart a disabled schedule.
 
 Signing certificate SHA-256: `4dede6eacd8a0651f4f6e2e9da2cba8efc06fc69f400fd47cd2ece1fcd111f69`.
 

@@ -1,16 +1,23 @@
 """Only invoke on disposable, detached Actions checkouts. No Gradle here."""
+import hashlib
 import json
 import os
 import re
 import subprocess as sp
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 FORK = 'Jefferderp/flashdim-interval'
 UPSTREAM = 'cyb3rko/flashdim'
 PROTECTED = ('.github/workflows', '.github/interval')
+REPORT = '.github/release-audit.md'
+APK = 'FlashDim-Interval.apk'
+PACKAGE = 'com.cyb3rko.flashdim'
 env = os.environ
 
 
@@ -57,11 +64,15 @@ def check_main():
             'main advanced; run a fresh workflow')
 
 
+def ancestor(base, tip):
+    status = sp.run(['git', 'merge-base', '--is-ancestor', base, tip]).returncode
+    require(status in (0, 1), 'Cannot determine ancestry')
+    return status == 0
+
+
 def merge(upstream, tag):
-    status = sp.run(['git', 'merge-base', '--is-ancestor', upstream, 'HEAD']).returncode
-    if status == 0:
+    if ancestor(upstream, 'HEAD'):
         return
-    require(status == 1, 'Cannot determine ancestry')
     # Fixed inputs make the two independent merges produce identical commit IDs.
     when = max(int(git('show', '-s', '--format=%ct', rev)) for rev in ('HEAD', upstream)) + 1
     for role in ('AUTHOR', 'COMMITTER'):
@@ -72,11 +83,110 @@ def merge(upstream, tag):
     require(result.returncode in (0, 1) and git('rev-parse', 'MERGE_HEAD') == upstream,
             'Unexpected merge state')
     # Resolve modify/delete conflicts too, including upstream workflow deletions in this fork.
-    git('add', '-A', '--', *PROTECTED)
-    git('restore', '--source=HEAD', '--staged', '--worktree', '--', *PROTECTED)
+    protected = (*PROTECTED, REPORT) if git('ls-files', '--', REPORT) else PROTECTED
+    git('add', '-A', '--', *protected)
+    git('restore', '--source=HEAD', '--staged', '--worktree', '--', *protected)
     require(not git('ls-files', '-u'), 'Merge conflict outside fork automation; resolve manually')
-    git('diff', '--exit-code', 'HEAD', '--', *PROTECTED)
+    git('diff', '--exit-code', 'HEAD', '--', *PROTECTED, REPORT)
     git('commit', '-m', f'Merge {UPSTREAM} {tag}')
+
+
+def published():
+    data = api(f'{FORK}/releases/latest')
+    tag = data['tag_name']
+    require(data['published_at'] and not data['draft'] and not data['prerelease'] and
+            re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+-interval\.[0-9a-f]{12}', tag),
+            'Unexpected fork release')
+    sha = git('rev-parse', f'refs/tags/{tag}^{{commit}}')
+    git('merge-base', '--is-ancestor', sha, 'HEAD')
+    name, code = version(sha)
+    require(tag == f'v{name}-interval.{sha[:12]}', 'Release tag does not match source')
+    return data, sha, name, code
+
+
+def current(sha, upstream):
+    # An audit changes HEAD, not the APK. Never hide an unbuilt upstream merge.
+    if not ancestor(upstream, sha):
+        return False
+    excluded = [f':(exclude){p}' for p in (*PROTECTED, REPORT, 'README.md')]
+    status = sp.run(['git', 'diff', '--quiet', sha, 'HEAD', '--', '.', *excluded]).returncode
+    require(status in (0, 1), 'Cannot compare release source')
+    return status == 0
+
+
+def due():
+    require(git('rev-parse', '--is-shallow-repository') == 'false', 'Need full audit history')
+    last = git('log', '-1', '--format=%ct', '--', REPORT)
+    return not last or int(time.time()) // 86400 - int(last) // 86400 >= 30
+
+
+def evidence(data):
+    # Bind the read-only job's result to the same release, assets and signer in the writer.
+    assets = {a['name']: a['digest'] for a in data['assets'] if a['state'] == 'uploaded'}
+    require(re.fullmatch('sha256:[0-9a-f]{64}', assets.get(APK) or ''), 'Missing APK or digest')
+    digest = assets[APK].removeprefix('sha256:')
+    cert = env['CERT_SHA256']
+    require(re.fullmatch('[0-9a-f]{64}', cert), 'Invalid signing certificate pin')
+    sums = f'{digest}  {APK}\n'.encode()
+    require(assets.get('SHA256SUMS') == 'sha256:' + hashlib.sha256(sums).hexdigest(),
+            'Release checksum metadata mismatch')
+    return f"{data['id']}:{data['tag_name']}:{digest}:{cert}", digest, sums
+
+
+def audit(data, name, code):
+    if not due():
+        print('Published APK audit not due yet')
+        return
+    result, digest, sums = evidence(data)
+    sdk = Path(env['ANDROID_HOME']) / 'build-tools'
+    tools = max((p for p in sdk.iterdir() if re.fullmatch(r'\d+\.\d+\.\d+', p.name)),
+                key=lambda p: tuple(map(int, p.name.split('.'))))
+    with TemporaryDirectory(dir=env['RUNNER_TEMP']) as directory:
+        sp.run(['gh', 'release', 'download', data['tag_name'], '--repo', FORK,
+                '--pattern', APK, '--pattern', 'SHA256SUMS'], cwd=directory, check=True)
+        apk = Path(directory) / APK
+        require(hashlib.sha256(apk.read_bytes()).hexdigest() == digest and
+                apk.with_name('SHA256SUMS').read_bytes() == sums, 'APK checksum mismatch')
+        certs = sp.check_output([tools / 'apksigner', 'verify', '--print-certs', apk], text=True)
+        signers = re.findall(r'(?m)^(?:Signer #\d+|V[\d.]+ Signer):? certificate SHA-256 digest: (.+)$', certs)
+        require(set(signers) == {env['CERT_SHA256']}, 'Unexpected APK signer')
+        manifest = sp.check_output([tools / 'aapt2', 'dump', 'badging', apk], text=True)
+        prefix = f"package: name='{PACKAGE}' versionCode='{code}' versionName='{name}'"
+        require(manifest.startswith(prefix) and 'application-debuggable' not in manifest,
+                'Unexpected APK metadata')
+    print(f'Verified {PACKAGE} {name} ({code}), SHA-256 {digest} and pinned APK signature')
+    with open(env['GITHUB_OUTPUT'], 'a') as output:
+        print(f'audit={result}', file=output)
+
+
+def record():
+    check_main()
+    require(git('rev-parse', 'HEAD') == env['GITHUB_SHA'] and not git('status', '--porcelain'),
+            'Unexpected report checkout')
+    if not due():
+        print('Report already current')
+        return
+    data, sha, name, code = published()
+    result, digest, _ = evidence(data)
+    require(result == env['VERIFIED_AUDIT'], 'Release or signer changed since verification')
+    url = f'https://github.com/{FORK}'
+    tag = data['tag_name']
+    today = datetime.now(timezone.utc).date()
+    require(not Path(REPORT).is_symlink(), 'Unexpected report symlink')
+    Path(REPORT).write_text(f'''# FlashDim Interval APK integrity check
+
+[Verified {today} UTC]({url}/actions/runs/{env['GITHUB_RUN_ID']}) · [{tag}]({url}/releases/tag/{tag})
+
+- Release source: [{sha}]({url}/commit/{sha})
+- `{APK}` matched `SHA256SUMS` and GitHub's SHA-256: `{digest}`
+- APK signature verified against the pinned certificate (SHA-256): `{env['CERT_SHA256']}`
+- Non-debuggable package and version matched source: `{PACKAGE}` {name} (versionCode {code})
+''')
+    git('add', '--', REPORT)
+    git('-c', 'user.name=github-actions[bot]', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com',
+        'commit', '-m', 'Record FlashDim Interval APK verification', '--', REPORT)
+    git('-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential',
+        'push', 'origin', 'HEAD:refs/heads/main')
 
 
 def prepare(reproduce):
@@ -101,6 +211,15 @@ def prepare(reproduce):
     if reproduce:
         require(sha == env['EXPECTED_SHA'] and upstream == env['EXPECTED_UPSTREAM'],
                 'Candidate changed during build')
+    elif sha == env['GITHUB_SHA']:
+        data, released, released_name, released_code = published()
+        if current(released, upstream):
+            print(f"Already published as {data['tag_name']}; skipping build and publish")
+            audit(data, released_name, released_code)
+            return
+    if env.get('AUDIT_ONLY') == 'true':
+        print('Pending release; audit deferred and publication disabled')
+        return
     if api(f'{FORK}/releases/tags/{release}', missing_ok=True):
         require(not reproduce, 'Release appeared during build')
         print('Already published; skipping build and publish')
@@ -140,6 +259,8 @@ if __name__ == '__main__':
     mode = sys.argv[1]
     if mode == 'publish':
         publish()
+    elif mode == 'record':
+        record()
     else:
         require(mode in ('prepare', 'reproduce'), 'Unknown operation')
         prepare(mode == 'reproduce')
