@@ -28,6 +28,7 @@ class Maintenance(unittest.TestCase):
         r.git('checkout', '-q', '--detach')
         r.git('tag', 'v1.0.0')
         self.stable = dict(tag_name='v1.0.0', draft=False, prerelease=False, published_at='ok')
+        self.upstream = [self.stable]
         tag = 'v1.0.0-interval.' + self.base[:12]
         r.git('tag', tag)
         digest = 'b' * 64
@@ -39,10 +40,12 @@ class Maintenance(unittest.TestCase):
         self.enterContext(patch.object(r, 'api', side_effect=self.api))
 
     def api(self, path, missing_ok=False):
+        if path.startswith(f'{r.UPSTREAM}/releases?per_page=100&page='):
+            start = (int(path.split('=')[-1]) - 1) * 100
+            return self.upstream[start:start + 100]
         if missing_ok and path.startswith(f'{r.FORK}/releases/tags/'):
             return {}
         return {f'{r.FORK}/git/ref/heads/main': {'object': {'sha': r.git('rev-parse', 'HEAD')}},
-                f'{r.UPSTREAM}/releases/latest': self.stable,
                 f'{r.FORK}/releases/latest': self.release}[path]
 
     def commit(self, path, text):
@@ -52,6 +55,56 @@ class Maintenance(unittest.TestCase):
         r.git('commit', '-qm', 'fixture')
         os.environ['GITHUB_SHA'] = r.git('rev-parse', 'HEAD')
         return os.environ['GITHUB_SHA']
+
+    def test_select_highest_stable_across_pages(self):
+        newer = dict(self.stable, tag_name='v2.11.0')
+        self.upstream = [dict(newer, name='Version 2.11.0 Beta 1'),
+                         dict(newer, draft=True), dict(newer, prerelease=True),
+                         dict(newer, published_at=None), dict(newer, prerelease=None),
+                         dict(newer, tag_name='v3.0.0-alpha1'),
+                         dict(newer, tag_name='v3.0.0-beta.2'),
+                         dict(newer, tag_name='v3.0.0-rc1'),
+                         dict(self.stable, tag_name='v2.9.0')]
+        self.upstream.extend(dict(newer, name=label) for label in
+                             ('2.11.0alpha2', 'PreAlpha 1', 'PreBeta', 'PublicBeta1', 'OpenAlpha2', 'RC1', 'Preview',
+                              'Pre-release', 'Nightly', 'Dev', 'Snapshot'))
+        self.upstream.extend([self.stable] * 100)
+        self.upstream.append(dict(self.stable, tag_name='v2.10.0', name='Version 2.10.0'))
+        self.assertEqual(r.latest(), 'v2.10.0')
+
+    def test_no_eligible_update_still_checks_audit(self):
+        beta = dict(self.stable, tag_name='v2.0.0', name='2.0.0 BETA')
+        older = dict(self.stable, tag_name='v0.9.0')
+        for releases in ([], [beta], [older, beta]):
+            with self.subTest(releases=releases), patch.object(r, 'audit') as audit:
+                self.upstream = releases
+                r.prepare(False)
+                audit.assert_called_once_with(self.release, '1.0.0', 1)
+                self.assertFalse(self.output.exists())
+                with self.assertRaisesRegex(SystemExit, 'stable'):
+                    r.prepare(True)
+
+    def test_reclassified_release_cannot_be_pushed(self):
+        self.stable['prerelease'] = True
+        self.assert_publish_blocked('stable')
+
+    def test_moved_upstream_tag_cannot_be_pushed(self):
+        with patch.dict(os.environ, EXPECTED_SHA=os.environ['GITHUB_SHA'], EXPECTED_UPSTREAM=self.base):
+            r.prepare(True)
+        r.git('tag', '-f', 'v1.0.0', 'HEAD')
+        self.assert_publish_blocked('Upstream tag changed')
+
+    def assert_publish_blocked(self, message):
+        sha = os.environ['GITHUB_SHA']
+        signed = self.output.parent / 'signed'
+        signed.mkdir()
+        (signed / r.APK).write_bytes(b'test')
+        (signed / 'SHA256SUMS').write_text(f'{hashlib.sha256(b"test").hexdigest()}  {r.APK}\n')
+        with patch.dict(os.environ, RELEASE_TAG='v1.0.0-interval.' + sha[:12],
+                        EXPECTED_SHA=sha, EXPECTED_UPSTREAM=self.base, RUNNER_TEMP=str(signed.parent)):
+            with self.assertRaisesRegex(SystemExit, message):
+                r.publish()
+        self.assertFalse(r.git('ls-remote', 'origin'))
 
     def test_report_and_repeat(self):
         self.assertTrue(r.due())

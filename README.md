@@ -12,7 +12,9 @@ Press **Flash** and keep adjusting. The slider and buttons take effect immediate
 
 ## Releases
 
-[GitHub Actions](.github/workflows/interval.yml) checks the latest stable upstream release daily at 06:23 UTC and on manual dispatch. It merges the release tag, keeps this repository’s automation, tests and builds without signing secrets, then reproduces the merge on a separate runner before signing and publishing. Conflicts outside the automation or failed checks stop publication. Review failures in Actions, resolve conflicts on `main`, then use **Run workflow**.
+[GitHub Actions](.github/workflows/interval.yml) checks upstream daily at 06:23 UTC and on manual dispatch. It selects the highest published stable `vMAJOR.MINOR.PATCH` version, skipping drafts, GitHub prereleases and releases labeled alpha, beta, RC or preview in the tag or title. Skipped releases do not block scheduled APK audits.
+
+Actions merges the stable release tag, keeps this repository’s automation, tests and builds without signing secrets, then reproduces the merge on a separate runner before signing and publishing. Conflicts outside the automation or failed checks stop publication. Review failures in Actions, resolve conflicts on `main`, then use **Run workflow**.
 
 On the first idle check and every 30 UTC calendar days since the last [successful audit commit](.github/release-audit.md), Actions downloads the published APK and verifies its checksum, signature, package and version. Failed checks leave the clock unchanged for the next daily run. Use **Run workflow → audit_only** to check without building or publishing. Pending releases defer the audit. Reports, workflow maintenance and README edits alone do not trigger APK releases. Audit commits help prevent GitHub’s 60-day inactivity timeout but cannot restart a disabled schedule.
 

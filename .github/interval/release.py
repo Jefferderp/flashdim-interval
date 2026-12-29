@@ -38,13 +38,30 @@ def api(path, missing_ok=False):
         raise
 
 
+def version_key(name):
+    return tuple(map(int, name.split('.')))
+
+
+def stable(data):
+    return (data.get('draft') is False and data.get('prerelease') is False
+            and bool(data.get('published_at'))
+            and re.fullmatch(r'v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}', data.get('tag_name') or '')
+            and not re.search(r'alpha|beta|(?<![a-z])(?:rc|release[ _-]*candidate|pre(?:[ _-]*release)?|'
+                              r'preview|nightly|snapshot|dev(?:elopment)?|canary|experimental|unstable)(?![a-z])',
+                              data.get('name') or '', re.I))
+
+
 def latest():
-    data = api(f'{UPSTREAM}/releases/latest')
-    tag = data['tag_name']
-    require(data['draft'] is False and data['prerelease'] is False and
-            data['published_at'] and re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag),
-            'Not a stable upstream GitHub release')
-    return tag
+    # GitHub's /latest may point to a mislabeled preview or an older hotfix.
+    page = 1
+    tags = []
+    while True:
+        releases = api(f'{UPSTREAM}/releases?per_page=100&page={page}')
+        require(isinstance(releases, list), 'Invalid upstream release response')
+        tags.extend(item['tag_name'] for item in releases if stable(item))
+        if len(releases) < 100:
+            return max(tags, key=lambda tag: version_key(tag[1:]), default=None)
+        page += 1
 
 
 def git(*args):
@@ -189,20 +206,31 @@ def record():
         'push', 'origin', 'HEAD:refs/heads/main')
 
 
+def fetch_upstream(tag):
+    git('fetch', '--no-tags', f'https://github.com/{UPSTREAM}.git', f'refs/tags/{tag}')
+    return git('rev-parse', 'FETCH_HEAD^{commit}')
+
+
 def prepare(reproduce):
     check_main()
     require(git('rev-parse', 'HEAD') == env['GITHUB_SHA'] and
             git('rev-parse', '--abbrev-ref', 'HEAD') == 'HEAD' and not git('status', '--porcelain'),
             'Need a clean detached event checkout')
     tag = latest()
-    git('fetch', '--no-tags', f'https://github.com/{UPSTREAM}.git', f'refs/tags/{tag}')
-    upstream = git('rev-parse', 'FETCH_HEAD^{commit}')
-    name, code = version(upstream)
     previous, old_code = version('HEAD')
+    if not tag or version_key(tag[1:]) < version_key(previous):
+        require(not reproduce, 'No eligible stable release to reproduce')
+        print('No eligible stable upstream release; checking the published APK audit')
+        data, _, released_name, released_code = published()
+        audit(data, released_name, released_code)
+        return
+    print(f'Highest stable upstream release: {tag}')
+    upstream = fetch_upstream(tag)
+    name, code = version(upstream)
     require(tag == 'v' + name, 'Upstream tag/version mismatch')
     if (name, code) != (previous, old_code):
-        require(tuple(map(int, name.split('.'))) > tuple(map(int, previous.split('.')))
-                and code > old_code, 'Refusing version rollback or reused versionCode')
+        require(version_key(name) > version_key(previous) and code > old_code,
+                'Refusing version rollback or reused versionCode')
     merge(upstream, tag)
     require(version('HEAD') == (name, code), 'Merged Android version mismatch')
     sha = git('rev-parse', 'HEAD')
@@ -236,7 +264,10 @@ def publish():
     require(sha == env['EXPECTED_SHA'] and tag == f'v{name}-interval.{sha[:12]}', 'Wrong target')
     assets = Path(env['RUNNER_TEMP']) / 'signed'
     sp.run(['sha256sum', '-c', 'SHA256SUMS'], cwd=assets, check=True)
+    upstream_tag = latest()
+    require(upstream_tag == f'v{name}', 'Upstream stable release changed before push')
     check_main()
+    require(fetch_upstream(upstream_tag) == upstream, 'Upstream tag changed before push')
     # Both refs advance together, never force. Retry also works after a release API failure.
     git('-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential',
         'push', '--atomic', 'origin', 'HEAD:refs/heads/main', f'HEAD:refs/tags/{tag}')
